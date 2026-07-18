@@ -1,0 +1,16 @@
+name: efficientnet-gat-fuzzy-cytology
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pytorch
+  - torchvision
+  - pytorch-cuda=12.1
+  - numpy
+  - pandas
+  - scikit-learn
+  - pillow
+  - matplotlib
+  - jupyter

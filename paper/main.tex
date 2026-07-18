@@ -1,0 +1,971 @@
+\documentclass[10pt,conference]{IEEEtran}
+
+% =============================================================
+% COMPILE MODE
+% =============================================================
+% Keep false for the final PDF with images.
+% Change to \quickcompiletrue only while editing on Overleaf's free plan;
+% images will be replaced by light-weight filename boxes.
+\newif\ifquickcompile
+\quickcompilefalse
+
+% =============================================================
+% PACKAGES
+% =============================================================
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{cite}
+\usepackage{xurl}
+\usepackage{placeins}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks,hypertexnames=false]{hyperref}
+
+% Do not add fixltx2e, dblfloatfix, or microtype here.
+% Those packages caused the warnings seen in the previous Overleaf project.
+
+\graphicspath{{figures/}}
+\DeclareGraphicsExtensions{.pdf,.png,.jpg,.jpeg}
+
+% Moderate PDF compression for faster compilation.
+\ifdefined\pdfcompresslevel
+  \pdfcompresslevel=3
+\fi
+\ifdefined\pdfobjcompresslevel
+  \pdfobjcompresslevel=2
+\fi
+
+% Compile safely if a figure is absent. The same source can therefore be
+% pasted into a new Overleaf project before all result PNGs are uploaded.
+\newcommand{\missingfigurebox}[1]{%
+  \fbox{%
+    \parbox[c][3.0cm][c]{0.91\linewidth}{%
+      \centering\scriptsize
+      Figure placeholder\\[2pt]
+      \texttt{\detokenize{#1}}%
+    }%
+  }%
+}
+
+\newcommand{\safeincludegraphics}[2][]{%
+  \ifquickcompile
+    \missingfigurebox{#2}%
+  \else
+    \IfFileExists{figures/#2}{%
+      \includegraphics[#1]{figures/#2}%
+    }{%
+      \IfFileExists{#2}{%
+        \includegraphics[#1]{#2}%
+      }{%
+        \missingfigurebox{#2}%
+      }%
+    }%
+  \fi
+}
+
+% Float settings that work well with IEEEtran without expensive repeated
+% page flushing.
+\renewcommand{\topfraction}{0.97}
+\renewcommand{\dbltopfraction}{0.97}
+\renewcommand{\textfraction}{0.03}
+\renewcommand{\floatpagefraction}{0.82}
+\renewcommand{\dblfloatpagefraction}{0.82}
+\setcounter{topnumber}{4}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{6}
+\setcounter{dbltopnumber}{3}
+\setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\renewcommand{\arraystretch}{1.08}
+
+\hyphenation{SIPaKMeD EfficientNet Koilocytotic Dyskeratotic Metaplastic cytology}
+
+\begin{document}
+
+\title{EfficientNet-B0 Region-Graph Attention Network with a Fuzzy Confidence Head for Five-Class Cervical Cytology Classification}
+
+\author{
+\IEEEauthorblockN{Nayab Nasir, Namra Noor, Fatima Sohail}
+\IEEEauthorblockA{Department of Data Science, GIFT University, Gujranwala, Pakistan\\
+231980059@gift.edu.pk, 231980046@gift.edu.pk, 231980004@gift.edu.pk}
+}
+
+\maketitle
+
+% =============================================================
+% ABSTRACT
+% =============================================================
+\begin{abstract}
+Accurate classification of cervical cells is difficult because diagnostically different categories can share similar texture, colour, nuclear appearance, and cytoplasmic structure. Existing ensemble methods improve robustness by combining several convolutional neural networks, but they increase computational cost and usually fuse only final class probabilities after most spatial information has already been discarded. This paper presents an EfficientNet-B0 Region-Graph Attention Network with a Fuzzy Confidence Head for five-class classification of isolated cervical cells. The model uses a single ImageNet-pretrained EfficientNet-B0 encoder, projects its final $1280\times7\times7$ feature map to 160 channels, and converts the map into a five-node graph containing four spatial quadrants and one global-context node. Two graph attention layers model relationships among local and global descriptors before graph mean pooling and multilayer-perceptron classification. A differentiable fuzzy confidence-and-separation score is included in the training objective. The implementation is evaluated on all 4,049 SIPaKMeD images through stratified five-fold cross-validation. The executed experiment obtains mean accuracy, macro precision, macro recall, and macro F1-score of 97.46\%, 97.48\%, 97.47\%, and 97.47\%, respectively. Aggregate out-of-fold evaluation contains 3,946 correct predictions and 103 errors. Compared descriptively with the assigned fuzzy-rank ensemble's reported five-class accuracy of 95.43\%, the proposed model improves accuracy by 2.03 percentage points and reduces the error rate by approximately 44.3\%. Quantitative, qualitative, confidence, error, and code-faithful ablation analyses are reported. The results indicate that explicit local--global interaction can provide strong classification performance with one compact encoder, although external validation, group-aware splitting, calibration, and controlled component retraining remain necessary before clinical use. The implementation and reproducibility materials are available at \url{https://github.com/FatimaSohailCheema19/EfficientNet-GAT-Fuzzy-Cytology}.
+\end{abstract}
+
+\begin{IEEEkeywords}
+cervical cytology, Pap smear, EfficientNet-B0, graph attention network, fuzzy confidence, SIPaKMeD, Grad-CAM, medical image classification
+\end{IEEEkeywords}
+
+% =============================================================
+% I. INTRODUCTION
+% =============================================================
+\section{Introduction}
+
+Cervical cancer remains an important global health problem, while screening and treatment of precancerous lesions can prevent many cases. Automated analysis of cytology images can support experts by prioritizing suspicious cells and reducing repetitive manual inspection. However, an automated model must distinguish categories with subtle morphological differences while remaining computationally practical and interpretable.
+
+Pap-smear cell classification is a fine-grained recognition problem. Dyskeratotic and Koilocytotic cells are both abnormal, Metaplastic cells are benign, and Parabasal and Superficial-Intermediate cells are normal. Their visual boundaries are not always clear: staining variation, cell orientation, background structures, low contrast, and overlap between nuclear and cytoplasmic patterns can produce substantial inter-class similarity. Consequently, a model that compresses the entire image into one global vector may overlook useful spatial relationships.
+
+The assigned baseline of Manna \emph{et al.}~\cite{manna2021} combines Inception-v3, Xception, and DenseNet-169 through fixed fuzzy-rank functions. The ensemble is effective, but three independent encoders increase computational cost. Moreover, fusion occurs after each network has already produced class probabilities, meaning that region-level evidence cannot interact during feature learning. These observations motivate a model that uses one efficient backbone while preserving coarse spatial structure and explicitly reasoning about relationships between local regions and global context.
+
+This work proposes an EfficientNet-B0--GAT--Fuzzy framework. EfficientNet-B0 provides a compact visual encoder; four quadrant descriptors and one global descriptor form a graph; graph attention assigns sample-dependent weights to connected regions; and a fuzzy confidence-and-separation score participates in optimization. The complete implementation follows the supplied notebook exactly rather than introducing unsupported components.
+
+The main contributions are:
+\begin{itemize}
+    \item A single-backbone cervical-cell classifier that replaces the three-CNN baseline ensemble with an EfficientNet-B0 encoder and a lightweight $1\times1$ projection.
+    \item A five-node region graph that preserves coarse spatial information and represents interactions between four local quadrants and one global-context node.
+    \item Two masked graph attention layers that learn sample-specific local--global evidence aggregation before classification.
+    \item A code-faithful fuzzy confidence-and-separation head and objective, together with five-fold out-of-fold quantitative evaluation, Grad-CAM interpretation, confidence analysis, error analysis, and an honest ablation assessment that does not invent unexecuted results.
+\end{itemize}
+
+% =============================================================
+% II. LITERATURE REVIEW
+% =============================================================
+\section{Literature Review}
+
+\subsection{Cervical Cytology Datasets and CNN Classification}
+
+The SIPaKMeD database was introduced by Plissiti \emph{et al.}~\cite{plissiti2018sipakmed} for feature- and image-based classification of normal and pathological cervical cells. It contains 4,049 isolated-cell images from five cytological categories and has become a common benchmark for automated Pap-smear analysis. Earlier deep-learning studies demonstrated that convolutional models can learn discriminative cervical-cell features directly from images. Lin \emph{et al.}~\cite{lin2018morphology} further showed that morphological information can complement appearance features, emphasizing the importance of nuclear and cytoplasmic structure.
+
+Feature-selection and transfer-learning methods have also been explored. Basak \emph{et al.}~\cite{basak2021pca} combined deep features with principal-component analysis and Grey Wolf Optimization, showing that carefully selected representations can achieve strong performance across multiple cervical datasets. Such pipelines, however, separate feature extraction, selection, and classification into multiple stages.
+
+\subsection{Ensemble and Fuzzy Decision Methods}
+
+Manna \emph{et al.}~\cite{manna2021} proposed a fuzzy rank-based ensemble that combines Inception-v3, Xception, and DenseNet-169. Their method reported 95.43\% accuracy for five-class SIPaKMeD classification and serves as the assigned baseline. Pramanik \emph{et al.}~\cite{pramanik2022fuzzy} later proposed a fuzzy distance-based ensemble of deep models for cervical cancer detection. These studies show that fuzzy fusion can improve robustness, but multi-backbone ensembles increase training and inference requirements and usually operate on final predictions rather than spatially structured features.
+
+\subsection{Attention, Transformers, and Structured Reasoning}
+
+EfficientNet uses compound scaling to balance network depth, width, and input resolution~\cite{tan2019efficientnet}. EfficientNet-B0 is therefore suitable when the goal is to retain strong image features with a moderate parameter budget. Transformer-based cervical classification has also been investigated. CerviFormer uses cross-attention and a latent Transformer to consolidate Pap-smear information~\cite{deo2024cerviformer}. Very recent geometry-aware attention work has similarly argued that explicit structural priors and long-range interactions are useful for cervical cytology~\cite{li2026geometry}.
+
+Graph neural networks provide a complementary approach because image regions can be represented as nodes and their relationships as edges. Graph Attention Networks (GATs) learn different importance weights for neighboring nodes through masked attention~\cite{velickovic2018gat}. This is relevant to cytology because classification may depend not only on one region but also on interactions between the nucleus, cytoplasm, cell boundary, and global appearance. The proposed method uses a small fixed graph rather than a large pixel graph, retaining computational simplicity while allowing relational reasoning.
+
+\subsection{Explainability and Reliability}
+
+High diagnostic accuracy alone does not reveal which visual evidence drives a prediction. Grad-CAM uses gradients flowing into a convolutional layer to produce a coarse localization map of influential image regions~\cite{selvaraju2017gradcam}. In this work, Grad-CAM is applied to held-out examples to inspect whether the complete CNN--GAT--fuzzy model relies on central cellular structures or on possible shortcuts such as borders and background. Confidence distributions and high-confidence errors are additionally examined because a highly confident wrong prediction is more concerning than an uncertain one.
+
+% =============================================================
+% III. PROPOSED METHODOLOGY
+% =============================================================
+\section{Proposed Methodology}
+
+\subsection{System Overview}
+
+For an RGB Pap-smear image $\mathbf{x}\in\mathbb{R}^{3\times224\times224}$, the implemented pipeline is
+\begin{equation}
+\mathbf{x}\rightarrow E_{\theta}\rightarrow \mathbf{F}_{0}
+\rightarrow \mathbf{F}\rightarrow \mathbf{H}
+\rightarrow \mathrm{GAT}_{1,2}\rightarrow \mathbf{z}
+\rightarrow \mathbf{o}\rightarrow \mathbf{s}\rightarrow \hat{y}.
+\end{equation}
+The stages correspond to preprocessing, EfficientNet-B0 encoding, channel projection, region-graph construction, graph-attention reasoning, graph pooling, MLP classification, and fuzzy decision scoring.
+
+\begin{figure*}[!t]
+    \centering
+    \safeincludegraphics[
+        width=0.98\textwidth,
+        height=0.47\textheight,
+        keepaspectratio
+    ]{architecture.png}
+    \caption{Proposed EfficientNet-B0--GAT--Fuzzy architecture. A $224\times224$ RGB cell image is encoded by EfficientNet-B0, projected to 160 channels, split into four local quadrants plus one global region, processed by two graph attention layers, pooled, classified by an MLP, and evaluated through softmax and fuzzy confidence scores.}
+    \label{fig:architecture}
+\end{figure*}
+
+\subsection{Preprocessing and EfficientNet-B0 Encoder}
+
+Each image is resized to $224\times224$. During training, random horizontal flipping, rotation within $\pm12^{\circ}$, and mild colour jitter are applied. Images are converted to tensors and normalized with the ImageNet channel statistics. Validation preprocessing is deterministic.
+
+The original EfficientNet-B0 classifier is removed and only its feature extractor is retained. The backbone output is
+\begin{equation}
+\mathbf{F}_{0}=E_{\theta}(\mathbf{x})
+\in\mathbb{R}^{1280\times7\times7}.
+\end{equation}
+A learnable $1\times1$ convolution projects the 1280 channels to 160:
+\begin{equation}
+\mathbf{F}=\operatorname{Conv}_{1\times1}(\mathbf{F}_{0})
+\in\mathbb{R}^{160\times7\times7}.
+\end{equation}
+The projection reduces the dimension passed to the graph module while preserving the spatial $7\times7$ layout.
+
+\subsection{Five-Node Region Graph}
+
+The projected feature map is divided at integer midpoints into top-left, top-right, bottom-left, and bottom-right regions. Since the spatial size is $7\times7$, the four regions have sizes $3\times3$, $3\times4$, $4\times3$, and $4\times4$. Adaptive average pooling converts every region into a 160-dimensional descriptor. A fifth descriptor is obtained by globally pooling the complete map:
+\begin{equation}
+\mathbf{h}_{r}=\operatorname{GAP}(\mathbf{F}_{\Omega_r}),
+\quad r\in\{\mathrm{TL,TR,BL,BR,G}\}.
+\end{equation}
+The node matrix is
+\begin{equation}
+\mathbf{H}=[\mathbf{h}_{\mathrm{TL}},\mathbf{h}_{\mathrm{TR}},
+\mathbf{h}_{\mathrm{BL}},\mathbf{h}_{\mathrm{BR}},\mathbf{h}_{\mathrm{G}}]^{\top}
+\in\mathbb{R}^{5\times160}.
+\end{equation}
+
+The fixed adjacency matrix used by the notebook is
+\begin{equation}
+\mathbf{A}=\begin{bmatrix}
+1&1&1&0&1\\
+1&1&0&1&1\\
+1&0&1&1&1\\
+0&1&1&1&1\\
+1&1&1&1&1
+\end{bmatrix}.
+\label{eq:adjacency}
+\end{equation}
+Every node contains a self-loop. Local nodes connect to horizontal and vertical neighbors and to the global node, while diagonal local regions do not connect directly.
+
+\subsection{Graph Attention Reasoning}
+
+For node $i$, a graph attention layer first applies a linear transformation
+\begin{equation}
+\mathbf{u}_{i}=\mathbf{W}\mathbf{h}_{i}.
+\end{equation}
+For an allowed edge $(i,j)$, the unnormalized attention coefficient is
+\begin{equation}
+e_{ij}=\operatorname{LeakyReLU}\left(
+\mathbf{a}^{\top}[\mathbf{u}_{i}\Vert\mathbf{u}_{j}]
+\right),
+\end{equation}
+where $\Vert$ denotes concatenation. Non-edge scores are replaced by $-\infty$. Attention is normalized over the neighbors of node $i$:
+\begin{equation}
+\alpha_{ij}=\frac{\exp(e_{ij})}
+{\sum_{k:A_{ik}=1}\exp(e_{ik})}.
+\end{equation}
+The updated node representation is
+\begin{equation}
+\mathbf{h}'_{i}=\operatorname{Dropout}\left[
+\operatorname{ELU}\left(
+\operatorname{BN}\left(
+\sum_{j:A_{ij}=1}\alpha_{ij}\mathbf{u}_{j}
+\right)\right)\right].
+\end{equation}
+Two single-head $160\rightarrow160$ GAT layers are stacked. Their output is averaged over the five nodes:
+\begin{equation}
+\mathbf{z}=\frac{1}{5}\sum_{i=1}^{5}\mathbf{h}_{i}^{(2)}
+\in\mathbb{R}^{160}.
+\end{equation}
+
+\subsection{MLP Classifier and Fuzzy Confidence Head}
+
+The graph vector is classified using a $160\rightarrow128\rightarrow5$ MLP:
+\begin{equation}
+\mathbf{o}=\mathbf{W}_{2}\operatorname{Dropout}_{0.35}
+\left[\operatorname{ReLU}(\mathbf{W}_{1}\mathbf{z}+\mathbf{b}_{1})\right]
++\mathbf{b}_{2}.
+\end{equation}
+Softmax probabilities are
+\begin{equation}
+\mathbf{p}=\operatorname{softmax}(\mathbf{o}).
+\end{equation}
+Let $p_{(1)}$ and $p_{(2)}$ be the two largest probabilities and let
+\begin{equation}
+m=p_{(1)}-p_{(2)}
+\end{equation}
+be their separation margin. For class $k$, the implemented memberships are
+\begin{align}
+\mu_{c,k}&=p_k,\\
+\mu_{s,k}&=\operatorname{clip}(p_k+m,0,1).
+\end{align}
+Two trainable scalar factors $\gamma_c$ and $\gamma_s$ produce
+\begin{equation}
+s_k=(\gamma_c\mu_{c,k})(\gamma_s\mu_{s,k}),
+\end{equation}
+and the final prediction is
+\begin{equation}
+\hat{y}=\arg\max_k s_k.
+\end{equation}
+The complete network contains 4,286,243 trainable parameters: 4,007,548 in the EfficientNet feature extractor and 278,695 in the projection, two GAT layers, MLP, and fuzzy scalars.
+
+\subsection{Training Objective}
+
+The notebook combines label-smoothed cross-entropy with a reward for the fuzzy score assigned to the true class:
+\begin{equation}
+\mathcal{L}=\operatorname{CE}_{LS}(\mathbf{o},y;\epsilon=0.05)-\lambda_f s_y,
+\quad \lambda_f=0.10.
+\label{eq:loss}
+\end{equation}
+Because the reward is subtracted, the total objective may become negative late in training. This does not represent an invalid probability; it is a consequence of the implemented composite objective.
+
+\begin{algorithm}[!t]
+\caption{Five-fold training and out-of-fold evaluation}
+\label{alg:training}
+\scriptsize
+\begin{algorithmic}[1]
+\Require Dataset $\mathcal{D}$, labels $\mathbf{y}$, folds $K=5$, maximum epochs $E=14$
+\Ensure Best checkpoints, fold metrics, out-of-fold predictions, and qualitative explanations
+\State Create stratified folds with shuffling and seed 42
+\For{$f=1$ to $K$}
+    \State Split $\mathcal{D}$ into training set $\mathcal{D}_{tr}^{f}$ and validation set $\mathcal{D}_{va}^{f}$
+    \State Initialize ImageNet-pretrained EfficientNet-B0--GAT--Fuzzy model
+    \State Initialize AdamW with backbone LR $8\times10^{-5}$ and head LR $4\times10^{-4}$
+    \For{$e=1$ to $E$}
+        \For{each mini-batch $(\mathbf{x},y)$ in $\mathcal{D}_{tr}^{f}$}
+            \State Compute logits, softmax probabilities, and fuzzy scores
+            \State Compute $\mathcal{L}$ using Eq.~\eqref{eq:loss}
+            \State Update all parameters using mixed-precision AdamW
+        \EndFor
+        \State Evaluate validation accuracy and macro metrics
+        \State Update ReduceLROnPlateau and save the best checkpoint
+        \If{accuracy does not improve for four epochs}
+            \State \textbf{break}
+        \EndIf
+    \EndFor
+    \State Reload the best checkpoint
+    \State Predict every sample in $\mathcal{D}_{va}^{f}$ exactly once
+\EndFor
+\State Aggregate all held-out predictions and generate quantitative and qualitative analyses
+\end{algorithmic}
+\end{algorithm}
+
+% =============================================================
+% IV. EXPERIMENTAL SETUP
+% =============================================================
+\section{Experimental Setup}
+
+\subsection{Dataset}
+
+The experiment uses the five-class SIPaKMeD isolated-cell dataset~\cite{plissiti2018sipakmed}. Table~\ref{tab:dataset} lists the class distribution loaded by the notebook.
+
+\begin{table}[!t]
+\caption{SIPaKMeD class distribution.}
+\label{tab:dataset}
+\centering
+\footnotesize
+\begin{tabular}{lr}
+\toprule
+Class & Images\\
+\midrule
+Dyskeratotic (abnormal) & 813\\
+Koilocytotic (abnormal) & 825\\
+Metaplastic (benign) & 793\\
+Parabasal (normal) & 787\\
+Superficial-Intermediate (normal) & 831\\
+\midrule
+Total & 4,049\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cross-Validation Protocol}
+
+Stratified five-fold cross-validation is performed with shuffling and random seed 42. Folds 1--4 contain 3,239 training images and 810 validation images; fold 5 contains 3,240 training images and 809 validation images. Every image receives one out-of-fold prediction from a model that did not train on that image. This procedure supports pooled error, class-wise, confidence, and Grad-CAM analysis.
+
+The implementation uses image-level splitting because the available folder structure does not provide patient or slide groups. Therefore, the evaluation should not be interpreted as patient-level or slide-level external validation.
+
+\subsection{Implementation and Training Configuration}
+
+The supplied notebook was executed in Kaggle using Python 3.12.13, PyTorch 2.10.0+cu128, and CUDA. The implementation uses torchvision, scikit-learn, NumPy, pandas, Pillow, and Matplotlib. Automatic mixed precision is enabled when CUDA is available~\cite{paszke2019pytorch}.
+
+\begin{table}[!t]
+\caption{Executed training configuration.}
+\label{tab:training}
+\centering
+\footnotesize
+\begin{tabular}{ll}
+\toprule
+Setting & Value\\
+\midrule
+Input size & $224\times224$\\
+Cross-validation & 5-fold stratified\\
+Random seed & 42\\
+Batch size & 16\\
+Maximum epochs & 14\\
+Backbone learning rate & $8\times10^{-5}$\\
+New-layer learning rate & $4\times10^{-4}$\\
+Optimizer & AdamW\\
+Weight decay & $10^{-4}$\\
+Scheduler & ReduceLROnPlateau\\
+Scheduler factor / patience & 0.5 / 2 epochs\\
+Early-stopping patience & 4 epochs\\
+Label smoothing & 0.05\\
+GAT dropout & 0.20\\
+MLP dropout & 0.35\\
+Fuzzy reward coefficient & 0.10\\
+Mixed precision & Enabled with CUDA\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+AdamW is used to decouple weight decay from gradient-based parameter updates~\cite{loshchilov2019adamw}. Differential learning rates allow conservative adaptation of the pretrained backbone and faster learning in newly initialized layers.
+
+\subsection{Evaluation Metrics}
+
+Accuracy, macro precision, macro recall, and macro F1-score are reported. Let $C$ denote the confusion matrix and $K=5$ the number of classes:
+\begin{align}
+\operatorname{Accuracy}&=\frac{\sum_k C_{kk}}{\sum_i\sum_j C_{ij}},\\
+\operatorname{Precision}_{macro}&=\frac{1}{K}\sum_{k=1}^{K}\frac{TP_k}{TP_k+FP_k},\\
+\operatorname{Recall}_{macro}&=\frac{1}{K}\sum_{k=1}^{K}\frac{TP_k}{TP_k+FN_k},\\
+F1_{macro}&=\frac{1}{K}\sum_{k=1}^{K}\frac{2P_kR_k}{P_k+R_k}.
+\end{align}
+Macro averaging assigns equal importance to every class rather than allowing larger classes to dominate the result.
+
+% =============================================================
+% V. IMPLEMENTATION AND REPRODUCIBILITY
+% =============================================================
+\section{Implementation and Reproducibility}
+
+\subsection{Layer-Wise Tensor and Parameter Profile}
+Table~\ref{tab:modelprofile} summarizes the implemented tensor flow and exact trainable-parameter allocation. The EfficientNet-B0 feature extractor contains 4,007,548 parameters and accounts for approximately 93.5\% of the complete model. The $1\times1$ projection contributes 204,960 parameters and is the largest newly initialized component because it maps every one of the 1,280 backbone channels into the 160-dimensional graph space. Each graph attention layer contributes 26,240 parameters, while the MLP contributes 21,253. The region-splitting, node-stacking, adjacency masking, and graph-mean-pooling operations are parameter free. Only two scalar parameters are introduced by the fuzzy head. These counts sum exactly to the 4,286,243 trainable parameters reported by the executed notebook.
+
+\begin{table*}[!t]
+\caption{Implemented tensor flow and exact trainable-parameter allocation.}
+\label{tab:modelprofile}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{p{3.2cm}p{3.0cm}rp{7.0cm}}
+\toprule
+Module & Output representation & Parameters & Function\\
+\midrule
+EfficientNet-B0 feature extractor & $1280\times7\times7$ & 4,007,548 & Produces domain-adapted convolutional features from the normalized RGB cell image.\\
+$1\times1$ projection & $160\times7\times7$ & 204,960 & Reduces channel dimensionality while retaining the final spatial layout.\\
+Quadrant and global pooling & $5\times160$ & 0 & Creates TL, TR, BL, BR, and global graph nodes by adaptive average pooling.\\
+Graph attention layer 1 & $5\times160$ & 26,240 & Performs the first masked, sample-dependent local--global feature exchange.\\
+Graph attention layer 2 & $5\times160$ & 26,240 & Refines node representations after the first relational update.\\
+Graph mean pooling & $160$ & 0 & Aggregates the five updated nodes into one graph descriptor.\\
+MLP classifier & 5 logits & 21,253 & Applies the $160\rightarrow128\rightarrow5$ nonlinear classification mapping.\\
+Fuzzy confidence head & 5 scores & 2 & Uses trainable global confidence and separation scales.\\
+\midrule
+Complete model & 5 class scores & \textbf{4,286,243} & End-to-end trainable EfficientNet-B0--GAT--Fuzzy network.\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+The parameter profile clarifies why the architecture remains lightweight relative to a three-backbone ensemble. It retains only one complete image encoder; the relational reasoning module adds approximately 1.2\% of the total parameters. Parameter count does not by itself determine runtime because graph construction, input transfer, and kernel execution also matter. The supplied notebook does not record a standardized latency benchmark, throughput measurement, or energy profile, so no inference-time values are invented in this paper. A fair efficiency study should evaluate all compared models on the same device, batch size, precision mode, and warmed-up execution schedule.
+
+\subsection{Checkpoint Selection and Out-of-Fold Reconstruction}
+Every fold starts from a separately initialized model with ImageNet-pretrained EfficientNet-B0 weights. The backbone and newly added layers are optimized in different AdamW parameter groups so that the pretrained encoder uses the smaller learning rate. After each epoch, the model is evaluated on the held-out fold, the learning-rate scheduler is updated, and the state with the highest validation accuracy is retained. Training terminates after four epochs without improvement or after reaching the maximum of 14 epochs. The selected best epochs are 5, 8, 11, 8, and 6 for folds 1 through 5.
+
+Final qualitative and aggregate analyses are generated by reloading each fold checkpoint and evaluating only the images that were held out from that fold. The five prediction sets are concatenated to create one out-of-fold record for every dataset image. This procedure prevents a sample from being interpreted using a checkpoint that was optimized on that sample. It also allows class-wise metrics, confidence distributions, difficult-correct selections, high-confidence error panels, and Grad-CAM cases to be traced back to the responsible held-out model.
+
+\subsection{Saved Outputs and Auditability}
+The executed workflow produces fold-level training histories, fold metrics, confusion matrices, classification reports, best checkpoints, and an aggregate OOF prediction table. The report plots are derived from these saved results rather than typed manually. This separation between model execution and report generation is important because plots can be regenerated without retraining, and every reported sample can be linked to its true class, predicted class, fold, softmax vector, and fuzzy score.
+
+The code fixes the random seed at 42 and uses stratified fold generation with shuffling. The recorded environment reports Python 3.12.13, PyTorch 2.10.0 with CUDA 12.8 support, torchvision, scikit-learn, NumPy, pandas, Pillow, and Matplotlib. Mixed precision is enabled only when CUDA is available. For stronger reproducibility, a future release should additionally save the exact train/validation indices, package-lock information, hardware model, deterministic-backend settings, checkpoint hashes, and source-level patient or slide identifiers. Multiple initialization seeds would also separate fold difficulty from optimization variance.
+
+\subsection{Scope of Reproducible Claims}
+The numerical claims in this paper are restricted to outputs available from the supplied implementation and its derived OOF analysis. The complete five-fold model was executed, but structural variants such as one GAT layer, no GAT, no global node, or no fuzzy training reward were not retrained. Those variants are therefore reported as planned controlled ablations rather than being assigned synthetic accuracies. Similarly, the published baseline is used for descriptive comparison; it was not rerun with the exact saved folds. This distinction preserves a clear boundary between observed evidence, analytical consequences of the equations, and experiments that remain future work.
+
+% =============================================================
+% VI. RESULTS AND DISCUSSION
+% =============================================================
+\section{Results and Discussion}
+
+\subsection{Quantitative Five-Fold Results}
+
+Table~\ref{tab:foldresults} presents the executed fold-level results. Accuracy ranges from 95.93\% to 98.52\%, with a mean of 97.46\% and population standard deviation of 0.89 percentage points. Fold 2 is the strongest, while fold 1 is the weakest.
+
+\begin{table*}[!t]
+\caption{Five-fold results. Precision, recall, and F1 are macro averaged.}
+\label{tab:foldresults}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{cccccccc}
+\toprule
+Fold & Best epoch & Train & Validation & Accuracy (\%) & Precision (\%) & Recall (\%) & F1 (\%)\\
+\midrule
+1 & 5  & 3,239 & 810 & 95.93 & 95.97 & 95.94 & 95.94\\
+2 & 8  & 3,239 & 810 & 98.52 & 98.52 & 98.53 & 98.53\\
+3 & 11 & 3,239 & 810 & 97.41 & 97.44 & 97.41 & 97.42\\
+4 & 8  & 3,239 & 810 & 98.15 & 98.17 & 98.16 & 98.16\\
+5 & 6  & 3,240 & 809 & 97.28 & 97.31 & 97.30 & 97.29\\
+\midrule
+Mean & 7.60 & 3,239.20 & 809.80 & \textbf{97.46} & \textbf{97.48} & \textbf{97.47} & \textbf{97.47}\\
+Std. dev. & 2.06 & 0.40 & 0.40 & 0.89 & 0.88 & 0.89 & 0.89\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+    \centering
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.29\textheight,keepaspectratio]{02_actual_training_accuracy_by_fold.png}
+        \small (a) Training accuracy.
+    \end{minipage}
+    \hfill
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.29\textheight,keepaspectratio]{01_actual_validation_accuracy_by_fold.png}
+        \small (b) Validation accuracy.
+    \end{minipage}
+    \caption{Training and validation accuracy curves for all five folds. Different curve lengths result from early stopping.}
+    \label{fig:accuracycurves}
+\end{figure*}
+
+The curves show that the model generally reaches strong validation performance within a small number of epochs. The fold-to-fold variation suggests that the precise held-out subset influences the difficulty of the experiment, supporting the use of cross-validation rather than a single train--test split.
+
+\begin{figure*}[!t]
+    \centering
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.29\textheight,keepaspectratio]{03_actual_training_loss_by_fold.png}
+        \small (a) Training objective.
+    \end{minipage}
+    \hfill
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.29\textheight,keepaspectratio]{04_actual_validation_loss_by_fold.png}
+        \small (b) Validation objective.
+    \end{minipage}
+    \caption{Executed objective trajectories for the five folds. The loss is label-smoothed cross-entropy minus the ground-truth fuzzy reward, so late values may become negative without indicating numerical failure.}
+    \label{fig:losscurves}
+\end{figure*}
+
+The training objective decreases smoothly in every fold, while the validation objective shows greater variation near convergence. This behaviour is expected because each held-out fold contains a different mixture of visually ambiguous cells. The checkpoint rule uses validation accuracy rather than the minimum value of the modified objective, preventing a large fuzzy reward from becoming the sole model-selection criterion. The early-stopping pattern also shows that folds do not require the same number of optimization epochs: the best checkpoints occur between epochs 5 and 11. These curves provide evidence that the reported means come from independently selected fold models rather than one checkpoint evaluated repeatedly.
+
+\subsection{Aggregate Out-of-Fold Evaluation}
+
+The five held-out partitions produce one prediction for each of the 4,049 images. Table~\ref{tab:oof} summarizes the pooled result.
+
+\begin{table}[!t]
+\caption{Aggregate out-of-fold evaluation.}
+\label{tab:oof}
+\centering
+\footnotesize
+\begin{tabular}{lr}
+\toprule
+Measure & Result\\
+\midrule
+Total images & 4,049\\
+Correct predictions & 3,946\\
+Incorrect predictions & 103\\
+Accuracy & 97.46\%\\
+Macro precision & 97.47\%\\
+Macro recall & 97.47\%\\
+Macro F1-score & 97.47\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+    \centering
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.30\textheight,keepaspectratio]{05_actual_foldwise_metrics.png}
+        \small (a) Fold-wise metrics.
+    \end{minipage}
+    \hfill
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.30\textheight,keepaspectratio]{06_actual_baseline_vs_proposed.png}
+        \small (b) Baseline versus proposed mean.
+    \end{minipage}
+    \caption{Quantitative summary. The baseline comparison is descriptive because the baseline was not rerun on the same saved folds.}
+    \label{fig:metricsbaseline}
+\end{figure*}
+
+\subsection{Comparison with the Assigned Baseline}
+
+The assigned fuzzy-rank ensemble reports 95.43\% accuracy, 95.34\% precision, 95.38\% recall, and 95.36\% F1-score for five-class SIPaKMeD classification~\cite{manna2021}. Table~\ref{tab:baseline} compares those published values with the executed mean of the proposed model.
+
+\begin{table}[!t]
+\caption{Descriptive comparison with the assigned baseline.}
+\label{tab:baseline}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+Method & Accuracy & Precision & Recall & F1\\
+ & \multicolumn{4}{c}{(\%)}\\
+\midrule
+Fuzzy-rank ensemble~\cite{manna2021} & 95.43 & 95.34 & 95.38 & 95.36\\
+Proposed model & \textbf{97.46} & \textbf{97.48} & \textbf{97.47} & \textbf{97.47}\\
+\midrule
+Absolute gain & +2.03 & +2.14 & +2.09 & +2.11\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The baseline error rate is 4.57\%, while the proposed mean error rate is 2.54\%. Therefore, the relative reduction in error is
+\begin{equation}
+\frac{4.57-2.54}{4.57}\times100\approx44.3\%.
+\end{equation}
+This is a meaningful descriptive improvement. Nevertheless, it is not a controlled statistical comparison because the baseline values are taken from the published paper and the two methods were not executed on identical fold assignments in the supplied notebook.
+
+\subsection{Class-Wise Quantitative Analysis}
+
+Table~\ref{tab:classresults} reports the pooled class-wise metrics. Parabasal and Superficial-Intermediate cells are classified most reliably. Koilocytotic cells have the lowest recall and F1-score, indicating that this class creates the main remaining ambiguity.
+
+\begin{table}[!t]
+\caption{Aggregate out-of-fold class-wise metrics.}
+\label{tab:classresults}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.4pt}
+\begin{tabular}{lrrrr}
+\toprule
+Class & Precision & Recall & F1 & Support\\
+ & \multicolumn{3}{c}{(\%)} & \\
+\midrule
+Dyskeratotic & 97.05 & 97.05 & 97.05 & 813\\
+Koilocytotic & 95.22 & 94.18 & 94.70 & 825\\
+Metaplastic & 95.91 & 97.60 & 96.75 & 793\\
+Parabasal & 100.00 & 99.11 & 99.55 & 787\\
+Superficial-Intermediate & 99.16 & 99.40 & 99.28 & 831\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+    \centering
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.30\textheight,keepaspectratio]{07_actual_confusion_matrix_counts_skyblue.png}
+        \small (a) Confusion-matrix counts.
+    \end{minipage}
+    \hfill
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.30\textheight,keepaspectratio]{08_actual_confusion_matrix_normalized_skyblue.png}
+        \small (b) Row-normalized confusion matrix.
+    \end{minipage}
+    \caption{Aggregate out-of-fold confusion matrices. Rows represent true classes and columns represent predictions.}
+    \label{fig:confusion}
+\end{figure*}
+
+\begin{figure*}[!t]
+    \centering
+    \safeincludegraphics[width=0.96\textwidth,height=0.54\textheight,keepaspectratio]{09_actual_per_fold_confusion_matrices_skyblue.png}
+    \caption{Row-normalized confusion matrices for the five held-out folds. The dominant error structure is repeated across folds rather than being produced by only one partition.}
+    \label{fig:perfoldconfusion}
+\end{figure*}
+
+The per-fold matrices in Fig.~\ref{fig:perfoldconfusion} provide a robustness check that is hidden by the aggregate matrix. The strongest classes retain a clear diagonal in every fold, whereas the abnormal--benign boundary varies more visibly. Fold 1 contains the largest overall error level, but the same broad Koilocytotic-centered ambiguity also appears in the higher-performing folds. This repeated structure makes it less likely that the pooled error pattern is an artifact of one unusual split.
+
+\begin{figure*}[!t]
+    \centering
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.30\textheight,keepaspectratio]{10_actual_classwise_metrics.png}
+        \small (a) Class-wise precision, recall, and F1.
+    \end{minipage}
+    \hfill
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.30\textheight,keepaspectratio]{14_actual_errors_by_true_class.png}
+        \small (b) Errors by true class.
+    \end{minipage}
+    \caption{Class-level performance and error distribution.}
+    \label{fig:classanalysis}
+\end{figure*}
+
+The aggregate confusion matrix shows 48 errors originating from Koilocytotic cells, compared with 24 Dyskeratotic, 19 Metaplastic, 7 Parabasal, and 5 Superficial-Intermediate errors. The most frequent directed confusions are listed in Table~\ref{tab:confusions}.
+
+\begin{table}[!t]
+\caption{Most frequent directed out-of-fold errors.}
+\label{tab:confusions}
+\centering
+\footnotesize
+\begin{tabular}{lr}
+\toprule
+True $\rightarrow$ predicted & Images\\
+\midrule
+Koilocytotic $\rightarrow$ Metaplastic & 23\\
+Dyskeratotic $\rightarrow$ Koilocytotic & 20\\
+Koilocytotic $\rightarrow$ Dyskeratotic & 20\\
+Metaplastic $\rightarrow$ Koilocytotic & 14\\
+Koilocytotic $\rightarrow$ Superficial-Intermediate & 5\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+These patterns indicate that the most difficult decisions occur among visually related abnormal and benign morphologies rather than between the two strongest normal categories.
+
+\begin{figure}[!t]
+    \centering
+    \safeincludegraphics[width=\columnwidth,height=0.38\textheight,keepaspectratio]{15_actual_misclassification_pairs_skyblue.png}
+    \caption{Directed out-of-fold misclassification pairs with the diagonal suppressed. Arrow direction is from the true class to the predicted class.}
+    \label{fig:misclassificationpairs}
+\end{figure}
+
+Figure~\ref{fig:misclassificationpairs} separates directional errors that are merged in an ordinary confusion summary. Koilocytotic cells are not simply difficult in one direction: they are predicted as both Metaplastic and Dyskeratotic, while cells from those classes are also mapped back to Koilocytotic. This asymmetric but bidirectional pattern suggests a shared morphological region in feature space rather than a single systematic label swap. A useful follow-up experiment would therefore mine these class pairs as hard positives and hard negatives for a supervised contrastive loss while keeping the five-fold protocol unchanged.
+
+\subsection{Qualitative Grad-CAM Analysis}
+
+Grad-CAM is computed from the final EfficientNet-B0 feature block with respect to the selected class logit. If $A^q$ is feature-map channel $q$ and $o_c$ is the class logit, then
+\begin{align}
+\beta_q^c&=\frac{1}{HW}\sum_{i=1}^{H}\sum_{j=1}^{W}
+\frac{\partial o_c}{\partial A_{ij}^{q}},\\
+L_{\mathrm{GradCAM}}^c&=\operatorname{ReLU}\left(\sum_q\beta_q^cA^q\right).
+\end{align}
+Because the gradient passes through graph pooling, the GAT layers, and the MLP before reaching the backbone, the resulting localization reflects the complete model output rather than an isolated CNN classifier.
+
+\begin{figure*}[!t]
+    \centering
+    \safeincludegraphics[
+        width=0.98\textwidth,
+        height=0.72\textheight,
+        keepaspectratio
+    ]{gradcam_all_compact.png}
+    \caption{Out-of-fold Grad-CAM explanations. The left side contains one correct example per class; the right side contains the five highest-confidence errors.}
+    \label{fig:gradcam}
+\end{figure*}
+
+Correct predictions often emphasize central nuclear or cellular structures. Some errors, however, emphasize borders, background, or broad cell boundaries. This suggests that the model sometimes relies on non-specific visual evidence. Grad-CAM is a diagnostic visualization rather than proof of clinical reasoning, and expert cytologist review would be required to determine whether highlighted regions are medically meaningful.
+
+\subsection{Difficult Correct Cases and High-Confidence Errors}
+
+The difficult-correct panel selects, for each class, the correctly classified held-out image with the lowest normalized fuzzy confidence $s_{\hat{y}}/\sum_k s_k$. The values are 0.448, 0.432, 0.461, 0.450, and 0.542 for Dyskeratotic, Koilocytotic, Metaplastic, Parabasal, and Superficial-Intermediate cells, respectively. These examples demonstrate that low contrast, blurred boundaries, small nuclei, and background overlap do not always lead to incorrect classification.
+
+\begin{figure*}[!t]
+    \centering
+    \safeincludegraphics[
+        width=0.98\textwidth,
+        height=0.66\textheight,
+        keepaspectratio
+    ]{actual_difficult_correct_predictions.png}
+    \caption{Difficult but correct out-of-fold predictions, selected by the lowest normalized fuzzy confidence within each true class.}
+    \label{fig:difficult}
+\end{figure*}
+
+The high-confidence error panel contains the ten incorrect predictions with the largest normalized fuzzy confidence. Seven of the ten selected errors originate from the Koilocytotic class. Twenty-one of the 103 total errors have fuzzy confidence of at least 0.90, and 12 exceed 0.95. Therefore, confidence alone cannot be treated as a guarantee of correctness.
+
+\begin{figure*}[!t]
+    \centering
+    \safeincludegraphics[
+        width=0.98\textwidth,
+        height=0.66\textheight,
+        keepaspectratio
+    ]{actual_misclassifications.png}
+    \caption{Ten highest-confidence out-of-fold misclassifications. The panel exposes overconfident failure modes rather than average errors.}
+    \label{fig:misclassifications}
+\end{figure*}
+
+\subsection{Confidence Analysis}
+
+Correct predictions have mean softmax confidence 0.955 and mean normalized fuzzy confidence 0.960. Incorrect predictions have lower means of 0.720 and 0.773, respectively. The separation is useful but incomplete because the distributions overlap and some incorrect cases remain highly confident.
+
+\begin{figure*}[!t]
+    \centering
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.245\textheight,keepaspectratio]{11_actual_softmax_confidence_distribution.png}
+        \small (a) Softmax confidence.
+    \end{minipage}
+    \hfill
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.245\textheight,keepaspectratio]{12_actual_fuzzy_confidence_distribution.png}
+        \small (b) Normalized fuzzy confidence.
+    \end{minipage}
+
+    \vspace{1.5mm}
+
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.245\textheight,keepaspectratio]{13_actual_confidence_margin_scatter.png}
+        \small (c) Confidence versus top-two margin.
+    \end{minipage}
+    \hfill
+    \begin{minipage}[t]{0.49\textwidth}
+        \centering
+        \safeincludegraphics[width=\linewidth,height=0.245\textheight,keepaspectratio]{16_actual_confidence_calibration.png}
+        \small (d) Reliability diagram.
+    \end{minipage}
+    \caption{Confidence analysis for all out-of-fold predictions. Overlap between correct and incorrect samples indicates imperfect calibration.}
+    \label{fig:confidence}
+\end{figure*}
+
+The current fuzzy transformation increases displayed confidence for many samples, including some errors. Deployment would therefore require explicit calibration analysis such as expected calibration error, class-wise reliability diagrams, Brier score, or temperature scaling.
+
+\subsection{Ablation and Component Analysis}
+
+Controlled ablation normally requires retraining each component variant under the same five-fold protocol. The supplied notebook executes only the complete two-GAT model, so unexecuted accuracy values are not fabricated. Two forms of code-faithful ablation evidence can still be reported: a decision-rule ablation that does not require retraining and an exact parameter-complexity analysis.
+
+For fixed positive $\gamma_c\gamma_s$, the fuzzy decision score is a monotonically increasing transformation of $p_k$ because the same non-negative margin $m$ is added to every class before clipping. Consequently,
+\begin{equation}
+\arg\max_k s_k=\arg\max_k p_k.
+\end{equation}
+Replacing only the final fuzzy \emph{decision rule} with softmax argmax after training therefore preserves the predicted class and the 97.46\% aggregate accuracy. This does not imply that the fuzzy training reward is irrelevant: removing the reward from Eq.~\eqref{eq:loss} would alter optimization and requires retraining.
+
+\begin{table}[!t]
+\caption{Executed and analytically verifiable ablation.}
+\label{tab:ablation}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{p{2.35cm}rp{3.0cm}}
+\toprule
+Variant & Parameters & Result and interpretation\\
+\midrule
+Full model
+& 4,286,243
+& 97.46\% accuracy from the executed five-fold experiment.\\
+Softmax argmax with the same trained weights
+& 4,286,241
+& 97.46\% accuracy. For positive global fuzzy scales, class ranking is unchanged.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\caption{Required controlled structural ablations.}
+\label{tab:plannedablation}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{p{2.2cm}rp{3.15cm}}
+\toprule
+Variant & Parameters & Status and purpose\\
+\midrule
+One GAT layer
+& 4,260,003
+& Not executed; tests the second relational update.\\
+No GAT layers
+& 4,233,763
+& Not executed; isolates relational reasoning from direct pooling.\\
+No global node
+& 4,286,243
+& Not executed; tests global context without changing learned matrix sizes.\\
+No fuzzy reward
+& 4,286,241
+& Not executed; tests the effect of $-0.1s_y$ during optimization.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The ablation analysis reveals an important design limitation: the current two scalar fuzzy factors are global rather than class-specific. Their primary potential effect is through the training reward and confidence magnitude, not through a richer class-dependent ranking rule. Future ablations should therefore compare: (i) softmax-only training, (ii) one versus two GAT layers, (iii) graph versus global pooling, (iv) with versus without the global node, and (v) global versus class-specific fuzzy membership parameters.
+
+\subsection{Why the Proposed Model Performs Well}
+
+The observed performance is consistent with four properties of the architecture. First, end-to-end fine-tuning adapts EfficientNet filters to cervical-cell appearance. Second, the region graph delays complete spatial collapse by retaining four local descriptors. Third, graph attention allows local evidence to interact with global context using image-dependent weights. Fourth, augmentation, differential learning rates, label smoothing, dropout, AdamW, early stopping, and mixed precision create a stable optimization pipeline.
+
+\subsection{Limitations and Threats to Validity}
+
+The following limitations should be considered when interpreting the results:
+\begin{enumerate}
+    \item The baseline comparison is cross-study rather than a paired rerun on identical folds.
+    \item Each held-out fold is used for checkpoint selection and final reporting; nested validation would reduce selection bias.
+    \item Patient, slide, and acquisition-source grouping are not enforced.
+    \item The graph topology is fixed and identical for every image.
+    \item Splitting a $7\times7$ map creates unequal quadrant sizes.
+    \item The current GAT is single-head and uses static first-generation GAT attention.
+    \item The fuzzy head uses two global scalars and does not provide class-specific fuzzy membership functions.
+    \item Confidence is not fully calibrated, and some errors are highly confident.
+    \item Grad-CAM is low-resolution and cannot establish clinical causality.
+    \item Evaluation is limited to one isolated-cell dataset; external laboratories, whole-slide images, and prospective clinical data are not evaluated.
+\end{enumerate}
+
+% Prevent all result figures from moving into the conclusion.
+\FloatBarrier
+
+% =============================================================
+% VI. CONCLUSION
+% =============================================================
+\section{Conclusion and Future Work}
+
+This paper presented a code-faithful EfficientNet-B0 Region-Graph Attention Network with a Fuzzy Confidence Head for five-class cervical cytology classification. The model replaces a three-backbone fuzzy ensemble with one EfficientNet-B0 encoder, projects the final feature map to 160 channels, constructs four local nodes and one global node, performs two graph attention updates, and predicts through graph pooling, an MLP, and a fuzzy confidence-and-separation score.
+
+The executed stratified five-fold experiment on all 4,049 SIPaKMeD images achieved 97.46\% mean accuracy, 97.48\% macro precision, 97.47\% macro recall, and 97.47\% macro F1-score. The model produced 3,946 correct out-of-fold predictions and 103 errors. Relative to the assigned paper's published five-class result, the proposed mean improves accuracy by 2.03 percentage points and reduces the descriptive error rate by approximately 44.3\%. Quantitative analysis shows particularly strong Parabasal and Superficial-Intermediate classification, while Koilocytotic cells remain the main source of confusion. Qualitative analysis shows that the model often attends to central cellular structures, but also exposes background-sensitive and highly confident failure cases.
+
+Future work should rerun the assigned baseline on identical folds; perform all controlled retraining ablations listed in Table~\ref{tab:ablation}; adopt patient- or slide-aware nested cross-validation; learn image-dependent graph connectivity; compare GAT with GATv2, multi-head, and residual variants; introduce class-specific fuzzy memberships; calibrate confidence; report inference time, memory, and energy; and evaluate on Mendeley LBC, Herlev, whole-slide images, and external laboratories. The current model should be viewed as a promising experimental decision-support architecture rather than a clinically validated diagnostic system.
+
+% Keep references after all pending floats.
+\FloatBarrier
+
+% =============================================================
+% REFERENCES
+% =============================================================
+\begin{thebibliography}{99}
+\scriptsize
+\setlength{\itemsep}{0pt}
+\setlength{\parskip}{0pt}
+
+\bibitem{who2026}
+World Health Organization,
+``Cervical cancer,''
+WHO Fact Sheet, 2026.
+[Online]. Available: \url{https://www.who.int/news-room/fact-sheets/detail/cervical-cancer}
+
+\bibitem{plissiti2018sipakmed}
+M.~E. Plissiti, P.~Dimitrakopoulos, G.~Sfikas, C.~Nikou,
+O.~Krikoni, and A.~Charchanti,
+``SIPaKMeD: A new dataset for feature and image based classification of normal and pathological cervical cells in Pap smear images,''
+in \emph{Proc. 25th IEEE Int. Conf. Image Processing (ICIP)},
+2018, pp.~3144--3148,
+doi: 10.1109/ICIP.2018.8451588.
+
+\bibitem{manna2021}
+A.~Manna, R.~Kundu, D.~Kaplun, A.~Sinitca, and R.~Sarkar,
+``A fuzzy rank-based ensemble of CNN models for classification of cervical cytology,''
+\emph{Scientific Reports}, vol.~11, Art.~no.~14538, 2021,
+doi: 10.1038/s41598-021-93783-8.
+
+\bibitem{lin2018morphology}
+H.~Lin, Y.~Hu, S.~Chen, J.~Yao, and L.~Zhang,
+``Fine-grained classification of cervical cells using morphological and appearance based convolutional neural networks,''
+\emph{arXiv preprint arXiv:1810.06058}, 2018.
+
+\bibitem{basak2021pca}
+H.~Basak, R.~Kundu, S.~Chakraborty, and N.~Das,
+``Cervical cytology classification using PCA and GWO enhanced deep features selection,''
+\emph{arXiv preprint arXiv:2106.04919}, 2021.
+
+\bibitem{pramanik2022fuzzy}
+R.~Pramanik, M.~Biswas, S.~Sen, L.~A. de Souza J\'unior,
+J.~P. Papa, and R.~Sarkar,
+``A fuzzy distance-based ensemble of deep models for cervical cancer detection,''
+\emph{Computer Methods and Programs in Biomedicine},
+vol.~219, Art.~no.~106776, 2022,
+doi: 10.1016/j.cmpb.2022.106776.
+
+\bibitem{tan2019efficientnet}
+M.~Tan and Q.~V. Le,
+``EfficientNet: Rethinking model scaling for convolutional neural networks,''
+in \emph{Proc. 36th Int. Conf. Machine Learning (ICML)},
+vol.~97, 2019, pp.~6105--6114.
+
+\bibitem{velickovic2018gat}
+P.~Veli\v{c}kovi\'c, G.~Cucurull, A.~Casanova, A.~Romero,
+P.~Li\`o, and Y.~Bengio,
+``Graph attention networks,''
+in \emph{Proc. Int. Conf. Learning Representations (ICLR)}, 2018.
+
+\bibitem{deo2024cerviformer}
+B.~S. Deo, M.~Pal, P.~K. Panigrahi, and A.~Pradhan,
+``CerviFormer: A Pap-smear-based cervical cancer classification method using cross-attention and latent transformer,''
+\emph{International Journal of Imaging Systems and Technology},
+vol.~34, no.~2, Art.~no.~e23043, 2024,
+doi: 10.1002/ima.23043.
+
+\bibitem{li2026geometry}
+Y.~Li, C.~Ye, N.~Lyu, W.~Chen, and Z.~Mao,
+``Geometry-aware Gaussian prior and axial attention for cervical cytology image classification,''
+\emph{arXiv preprint arXiv:2607.10278}, 2026.
+
+\bibitem{selvaraju2017gradcam}
+R.~R. Selvaraju, M.~Cogswell, A.~Das, R.~Vedantam,
+D.~Parikh, and D.~Batra,
+``Grad-CAM: Visual explanations from deep networks via gradient-based localization,''
+in \emph{Proc. IEEE Int. Conf. Computer Vision (ICCV)},
+2017, pp.~618--626,
+doi: 10.1109/ICCV.2017.74.
+
+\bibitem{loshchilov2019adamw}
+I.~Loshchilov and F.~Hutter,
+``Decoupled weight decay regularization,''
+in \emph{Proc. Int. Conf. Learning Representations (ICLR)}, 2019.
+
+\bibitem{paszke2019pytorch}
+A.~Paszke \emph{et al.},
+``PyTorch: An imperative style, high-performance deep learning library,''
+in \emph{Advances in Neural Information Processing Systems},
+vol.~32, 2019, pp.~8024--8035.
+
+\end{thebibliography}
+
+\end{document}
