@@ -97,13 +97,13 @@ Add baseline code only when it is either official and redistributable under its 
 
 Repository URL:
 
-`https://github.com/FatimaSohailCheema19/EfficientNet-GAT-Fuzzy-Cytology`
+`https://github.com/nayab20im-tech/EfficientNet-GAT-Fuzzy-Cytology`
 
 Suggested sentence at the end of the abstract:
 
 ```latex
 The implementation and reproducibility materials are available at
-\url{https://github.com/FatimaSohailCheema19/EfficientNet-GAT-Fuzzy-Cytology}.
+\url{https://github.com/nayab20im-tech/EfficientNet-GAT-Fuzzy-Cytology}.
 ```
 
 Do not include the public URL in an anonymized or double-blind submission.
@@ -115,7 +115,7 @@ Do not include the public URL in an anonymized or double-blind submission.
   author  = {Nayab Nasir and Namra Noor and Fatima Sohail},
   title   = {EfficientNet-B0 Region-Graph Attention Network with a Fuzzy Confidence Head for Cervical Cytology Classification},
   year    = {2026},
-  url     = {https://github.com/FatimaSohailCheema19/EfficientNet-GAT-Fuzzy-Cytology},
+  url     = {https://github.com/nayab20im-tech/EfficientNet-GAT-Fuzzy-Cytology},
   version = {1.0.0}
 }
 ```
